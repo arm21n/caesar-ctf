@@ -1,25 +1,93 @@
 # caesar-ctf
 
-**From one exam problem to a working attack, in one night.**
+**Project Type:** Cryptography / Cryptanalysis / CTF Challenge Development  
+**Version:** 0.1.0  
+**Status:** Complete Learning Project  
+**Primary Language:** C++  
+**Platforms:** Fedora Linux (server and tools) and Android (Termux, attacker)  
+**Communication:** Raw TCP over port 4444 (`ncat`)
 
-A Caesar cipher toolkit in C++: an encrypter, a brute-force cracker, an automatic cracker that uses frequency analysis, and a CTF-style challenge server you connect to over the network. All of it started with problem 812 on my programming end-term prep list.
+> Grew out of my programming end-term prep, in one night. More of my notes: [cybersecurity-notes](https://github.com/arm21n/cybersecurity-notes).
 
+## 1. Project Overview
+
+This project is a Caesar cipher toolkit written in C++. It covers both sides: building the cipher, attacking it, and turning it into a CTF-style challenge that players connect to over the network.
+
+It started with problem 812 on my Intro to Programming end-term prep list and turned into a full attack chain.
+
+| File | Purpose |
+|---|---|
+| `caesar.cpp` | Encrypt or decrypt any sentence with a chosen key |
+| `crack.cpp` | Brute force: try all 25 keys |
+| `autocrack.cpp` | Frequency analysis: find the key automatically |
+| `challenge.cpp` | CTF challenge served over the network with `ncat` |
+
+The core workflow is:
+
+**Plaintext → Caesar encryption → Intercepted ciphertext → Brute force / frequency analysis → Recovered key → Flag**
+
+The full chain was tested end to end. The challenge was served from my Fedora laptop, reached from my Android phone over the network, cracked with `autocrack`, and the flag was captured from the phone.
+
+## 2. Project Objectives
+
+- Extend an exam-sized Caesar cipher solution into a tool that handles full sentences.
+- Support both encryption and decryption with a single shift function.
+- Recover the key without knowing it by brute-forcing all 25 keys.
+- Find the correct key automatically using English letter frequencies.
+- Find and document the cases where the automatic cracker fails.
+- Build a CTF challenge that awards a flag for the correct plaintext.
+- Serve the challenge over the network and attack it from another device.
+
+## 3. Technologies Used
+
+| Component | Technology |
+|---|---|
+| Operating system | Fedora Linux |
+| Programming language | C++ |
+| Compiler | `g++` |
+| Network service | `ncat` (Nmap's netcat) |
+| Attacker device | Android with Termux |
+| Attacker client | `nc` |
+| Firewall | `firewalld` |
+| Terminal styling | ANSI escape codes |
+| Network transport | TCP/IP |
+
+## 4. System Architecture
+
+```text
+FEDORA LINUX (challenge server)
+    |
+    | ncat -l -k 4444 -e ./challenge
+    v
+TCP Port 4444
+    |
+    | Wi-Fi / hotspot network
+    v
+ANDROID / TERMUX (attacker)
+    |
+    | nc <laptop-ip> 4444
+    v
+Intercepted ciphertext shown on the phone
+    |
+    | Copied to the laptop
+    v
+./autocrack  (frequency analysis)
+    |
+    | Recovered key + plaintext
+    v
+Plaintext typed back on the phone
+    |
+    v
+ACCESS GRANTED + FLAG
 ```
-caesar.cpp      encrypt / decrypt any sentence
-crack.cpp       brute force: try all 25 keys
-autocrack.cpp   frequency analysis: find the key automatically
-challenge.cpp   CTF challenge served over the network with ncat
-```
 
----
+## 5. Background
 
-## How it started
-
-I'm a first-year cybersecurity student at AITU. Before the Intro to Programming end-term, our teacher put the scope on the screen: structs, strings, and functions/pointers from Assignments 4 and 5.
+Before the Intro to Programming end-term, the teacher put the exam scope on the screen: structs, strings, and functions/pointers from Assignments 4 and 5.
 
 ![Exam scope](screenshots/00-exam-scope.jpg)
 
-While practicing, I hit **problem 812: Caesar cipher (decrypt)**. My solution is a few lines long, and its core is one line:
+While practising, I reached **problem 812: Caesar cipher (decrypt)**. The solution is only a few lines long, and its core is one line:
 
 ```cpp
 *p = (*p - 'A' - k + 26) % 26 + 'A';
@@ -27,69 +95,63 @@ While practicing, I hit **problem 812: Caesar cipher (decrypt)**. My solution is
 
 ![Problem 812 in my exam trainer](screenshots/01-trainer-problem-812.jpg)
 
-Then I wondered: is this a real cipher? Could I *attack* it the way a pentester would? It was past midnight, I was in the zone, and the exam prep turned into this project.
+That raised two questions: is this a real cipher, and could it be attacked the way a pentester would? The exam prep turned into this project.
 
----
+## 6. Encryption and Decryption Tool
 
-## Phase 1: A real Caesar tool
-
-The exam version only handles one uppercase word. I wanted full sentences with lowercase, spaces and punctuation, so I turned the formula into a function:
+The exam version only handles a single uppercase word. To support full sentences with lowercase letters, spaces and punctuation, the formula became a function:
 
 ![shift function](screenshots/02-shift-function.png)
 
-`shift()` has three paths: uppercase wraps within `A–Z`, lowercase within `a–z`, and everything else passes through unchanged.
+`shift()` has three paths: uppercase letters wrap within `A–Z`, lowercase letters wrap within `a–z`, and every other character passes through unchanged.
 
-My first attempt didn't compile because the function had no closing brace, so the compiler thought `main` was inside `shift`:
+The first attempt did not compile. The function had no closing brace, so the compiler treated `main` as if it were inside `shift`:
 
 ![Missing brace](screenshots/03-missing-brace.png)
 
-The first run worked, even though I typed `Zrog` instead of `Zruog`. The program decrypted exactly what I gave it:
+The first run worked, even though I typed `Zrog` instead of `Zruog`. The program decrypted exactly what it was given:
 
 ![First decrypt](screenshots/04-first-decrypt.png)
 
-Then I added an encrypt mode. Moving forward by `k` is the same as moving back by `26 - k`, so one function does both jobs. I also had to use `cin.ignore()` so `getline` doesn't read the leftover Enter, which is the same trick as Assignment 4, problem 618.
+An encrypt mode was then added. Shifting forward by `k` is the same as shifting back by `26 - k`, so one function handles both directions. `cin.ignore()` is needed so that `getline` does not read the leftover Enter, the same technique as Assignment 4, problem 618.
 
 ![Encrypt mode code](screenshots/05-encrypt-mode-code.png)
 ![Encrypt and decrypt test](screenshots/06-encrypt-decrypt-test.png)
 
----
+## 7. Brute-Force Cracker
 
-## Phase 2: Brute force, trying all 25 keys
+This is the attacker's side: the ciphertext is known, but the key is not. A Caesar cipher only has 25 possible keys, so every key can simply be tried.
 
-Now the attacker's side: I have the ciphertext but **not** the key. A Caesar cipher only has 25 possible keys, so I just try them all.
-
-It took me four attempts. I passed a whole string to a function that takes one `char`, put `return 0` inside the loop, and printed inside the inner loop:
+It took four attempts. The bugs were passing a whole string to a function that takes one `char`, putting `return 0` inside the loop, and printing inside the inner loop:
 
 ![Attempt 1](screenshots/07-crack-attempt-1.png)
 ![Attempt 2](screenshots/08-crack-attempt-2.png)
 ![Attempt 3](screenshots/09-crack-attempt-3.png)
 ![Attempt 4](screenshots/10-crack-attempt-4.png)
 
-The pattern I finally understood: a **loop inside a loop**. The inner loop decrypts every character of one try, and the outer loop goes through every key. Each key also works on a fresh copy of the ciphertext.
+The working structure is a **loop inside a loop**. The inner loop decrypts every character for one key, and the outer loop goes through all the keys. Each key works on a fresh copy of the ciphertext.
 
 ![Brute force success](screenshots/11-bruteforce-success.png)
 
-`k = 3: Hello, World!` is the only line that's real English.
+`k = 3: Hello, World!` is the only line that is real English.
 
----
+## 8. Frequency-Analysis Cracker
 
-## Phase 3: Frequency analysis, so the computer finds the answer
+Reading 25 lines by eye is slow. In English, **E** makes up about 12.7% of letters, **T** 9.1% and **A** 8.2%, while **Z** is only 0.07%. `autocrack` scores every candidate by adding up how common its letters are, and the highest score wins.
 
-Reading 25 lines by eye is slow. In English, **E** makes up about 12.7% of letters, **T** 9.1%, and **A** 8.2%, while **Z** is only 0.07%. So I score every attempt by adding up how common its letters are, and the highest score wins.
-
-Two bugs on the way: `freq[0]` gave every letter the score of `a`, and I stored a string in a `double`:
+Two bugs appeared along the way: `freq[0]` gave every letter the score of `a`, and a string was stored in a `double`:
 
 ![Score bug](screenshots/12-score-bug.png)
 ![bestScore bug](screenshots/13-bestscore-bug.png)
 ![Fixed](screenshots/14-bestscore-fixed.png)
 
-Then it cracked a message without me reading anything:
+After the fixes, it cracked a message without any manual reading:
 
 ![Autocrack success](screenshots/15-autocrack-success.png)
 
 ### Where it fails
 
-I tried to break my own tool. I encrypted `SOS. HELP.` with key 5, and autocrack confidently answered **`HDH. WTAE.`**:
+To test its limits, `SOS. HELP.` was encrypted with key 5. `autocrack` confidently answered **`HDH. WTAE.`**:
 
 ![SOS HELP failure](screenshots/16-sos-help-failure.png)
 
@@ -98,82 +160,145 @@ I tried to break my own tool. I encrypted `SOS. HELP.` with key 5, and autocrack
 | `SOS HELP` (correct) | 6.3 + 7.5 + 6.3 + 6.1 + 12.7 + 4.0 + 1.9 | **44.8** |
 | `HDH WTAE` (garbage) | 6.1 + 4.3 + 6.1 + 2.4 + 9.1 + 8.2 + 12.7 | **48.9** |
 
-With only 7 letters, statistics don't have enough data. The garbage line happens to contain T, A and E, so it wins. On long sentences, real English always comes out on top. My tool only knows which letters are common, not what words look like. Ideas to improve it: show the top 3 candidates, check against a dictionary, or use a chi-squared test.
+With only 7 letters, there is not enough data for the statistics to work. The wrong candidate happens to contain T, A and E, so it scores higher. On long sentences, real English consistently wins. The tool only knows which letters are common, not what real words look like.
 
----
+## 9. CTF Challenge
 
-## Phase 4: A CTF challenge
-
-If I can break it, so can my friends. I wrote a challenge: it shows an intercepted message, asks for the plaintext, and gives a flag if the answer is right.
+`challenge.cpp` shows an intercepted message, asks for the plaintext, and prints a flag if the answer is correct.
 
 ![Challenge code](screenshots/17-challenge-code.png)
 
-To test it end to end, I used my own `autocrack` on the challenge's ciphertext. It found key 21, and the flag came out:
+To test it end to end, `autocrack` was run on the challenge's ciphertext. It found key 21, and the flag was printed:
 
 ![Challenge works](screenshots/18-challenge-works.png)
 
-Then it got a terminal makeover: ANSI colors, a banner, a typewriter effect, and ACCESS GRANTED / DENIED:
+The challenge then received a terminal makeover: ANSI colours, a banner, a typewriter effect, and ACCESS GRANTED / ACCESS DENIED screens.
 
 ![Styled challenge](screenshots/19-styled-challenge.png)
 
----
-
-## Phase 5: Serving it on the network
+## 10. Network Deployment
 
 ```bash
 ncat -l -k 4444 -e ./challenge
 ```
 
-`ncat` listens on port 4444 and runs `./challenge` for every player who connects. `cin` and `cout` now talk to the network connection instead of my keyboard. That's why every line needs `endl` / `flush`.
+`ncat` listens on port 4444 (`-l`), keeps listening after each player disconnects (`-k`), and runs `./challenge` for every connection (`-e`). The program's `cin` and `cout` are connected to the network socket instead of the keyboard and screen, which is why every output line needs `endl` or `flush`.
 
-### A finding I didn't expect
+### Firewall finding
 
-When I tried to open the port, Fedora said it was **already open**:
+When I tried to open the port, Fedora reported that it was **already open**:
 
 ![Firewall check](screenshots/20-firewall-check.png)
 ![Open ports](screenshots/21-open-ports.png)
 
-The default Fedora Workstation firewall zone opens **every port from 1025 to 65535**, TCP and UDP. Any program I run on a high port is reachable by everyone on the same Wi-Fi. That's convenient at home, but risky on university or café networks. The fix for untrusted networks is to put the connection in the stricter `public` zone:
+The default Fedora Workstation firewall zone opens **every port from 1025 to 65535**, TCP and UDP. Any program listening on a high port is reachable by every device on the same network. That is convenient at home but risky on university or café Wi-Fi.
 
-```bash
-sudo nmcli connection modify "<wifi-name>" connection.zone public
-```
+### Network troubleshooting
 
-### First connection attempt: failed
-
-My phone couldn't connect on the first Wi-Fi network. I switched to my phone's hotspot, which gave my laptop a new IP:
+The phone could not connect on the first Wi-Fi network. Switching to the phone's hotspot gave the laptop a new IP address, and the connection worked:
 
 ![Network switch](screenshots/22-network-switch.png)
 
-*(IP addresses are redacted in all screenshots.)*
+*IP addresses are redacted in all screenshots.*
 
----
+## 11. The Attack
 
-## Phase 6: The attack
-
-From my phone, in Termux:
+From the phone, in Termux:
 
 ```bash
 nc <laptop-ip> 4444
 ```
 
-The challenge came through over the network, colors and animation included:
+The challenge arrived over the network, colours and animation included:
 
 ![Phone connected](screenshots/23-phone-connected.jpg)
 
-I copied the intercepted message to my laptop, and `autocrack` found key 21:
+The intercepted message was copied to the laptop, and `autocrack` found key 21:
 
 ![Autocrack on the intercepted message](screenshots/24-autocrack-intercepted.png)
 
-Then I typed the plaintext back on my phone:
+The plaintext was then typed back on the phone:
 
 ![Flag captured](screenshots/25-phone-flag.jpg)
 
-**ACCESS GRANTED.** That's an intercepted message, cracked without the key, and the flag captured remotely.
+**ACCESS GRANTED.** The message was intercepted, cracked without the key, and the flag was captured remotely.
 
----
+## 12. Verified Results
 
-## Run it yourself
+| Functionality | Result |
+|---|---|
+| Encryption and decryption of full sentences | Verified |
+| Brute force of all 25 keys | Verified |
+| Automatic key recovery on long messages | Verified |
+| Automatic key recovery on short messages | Fails (documented) |
+| CTF challenge with flag | Verified |
+| Challenge served over the network with `ncat` | Verified |
+| Remote attack from Android / Termux | Verified |
+| Multiple candidates or dictionary scoring | Not implemented |
+| Random key per connection | Not implemented |
+
+## 13. Security Considerations
+
+The Caesar cipher provides no real security. Its 25-key space falls to brute force instantly, and frequency analysis breaks it without guessing.
+
+`challenge.cpp` contains the answer and the flag in plain text. Anyone with the source code can read them, so the challenge is only meaningful when players connect over the network.
+
+`ncat -e` connects a program directly to the network. It should only be run on trusted networks and stopped with `Ctrl+C` when finished.
+
+Fedora Workstation's default firewall zone exposes ports 1025–65535. On untrusted networks, the connection should be moved to the stricter `public` zone:
+
+```bash
+sudo nmcli connection modify "<wifi-name>" connection.zone public
+```
+
+IP addresses in all screenshots have been redacted.
+
+## 14. Known Limitations
+
+`autocrack` returns a single best candidate and is unreliable on short messages, as shown with `SOS. HELP.`
+
+Scoring is based on single-letter frequencies only. It has no knowledge of real words.
+
+The challenge always uses the same ciphertext and key, so the answer is the same for every player.
+
+The tools only shift English letters. Other alphabets and characters pass through unchanged.
+
+## 15. Future Improvements
+
+Potential enhancements include showing the top three candidates, dictionary-based scoring, a chi-squared test for frequency scoring, a random key for every connection, and a Vigenère cipher with its own cracker.
+
+These are proposed improvements, not features of the current implementation.
+
+## 16. Source Code
+
+| File | Lines | Description |
+|---|---|---|
+| [`caesar.cpp`](caesar.cpp) | 19 | Encrypt / decrypt tool with the `shift()` function |
+| [`crack.cpp`](crack.cpp) | 18 | Brute force over all 25 keys |
+| [`autocrack.cpp`](autocrack.cpp) | 34 | Frequency-analysis cracker |
+| [`challenge.cpp`](challenge.cpp) | 82 | Styled CTF challenge |
+
+All programs use only the C++ standard library.
+
+> ⚠️ Spoiler: `challenge.cpp` contains the answer and the flag. Try to crack the challenge before reading the source.
+
+## 17. Installation and Usage
+
+### Prerequisites
+
+Install the compiler and `ncat` on Fedora if necessary:
+
+```bash
+sudo dnf install gcc-c++ nmap-ncat
+```
+
+On Android, install Termux, then inside Termux:
+
+```bash
+pkg install netcat-openbsd
+```
+
+### Compiling
 
 ```bash
 g++ caesar.cpp    -o caesar
@@ -182,34 +307,55 @@ g++ autocrack.cpp -o autocrack
 g++ challenge.cpp -o challenge
 ```
 
+### Running the tools
+
 | Tool | Input |
 |---|---|
-| `./caesar` | mode (`e` or `d`), a sentence, a key, each on its own line |
-| `./crack` | a ciphertext line, prints all 25 attempts |
-| `./autocrack` | a ciphertext line, prints the best key and plaintext |
-| `./challenge` | play locally, or serve it with `ncat -l -k 4444 -e ./challenge` |
+| `./caesar` | Mode (`e` or `d`), a sentence and a key, each on its own line |
+| `./crack` | A ciphertext line. Prints all 25 attempts |
+| `./autocrack` | A ciphertext line. Prints the best key and plaintext |
+| `./challenge` | Play locally |
 
-Only run the server on a network you trust, and stop it with `Ctrl+C` when you're done.
+### Serving the challenge
 
-> ⚠️ Spoiler: `challenge.cpp` contains the answer and the flag. Try to crack the server before reading the source.
+```bash
+ncat -l -k 4444 -e ./challenge
+```
 
----
+Find the laptop's IP address:
 
-## What I learned
+```bash
+hostname -I
+```
 
-- **The Caesar cipher has no real security.** A 25-key space falls to brute force instantly, and frequency analysis breaks it without even guessing.
-- **Statistics need enough data.** My cracker fails on short messages, and knowing where your tool fails is part of the skill.
-- **Loops inside loops**, the `best so far` pattern, `char` vs `string`, and `cin` vs `getline`: exam material that clicked once I used it for something real.
-- **`stdin`/`stdout` can be a network socket.** With `ncat`, any console program becomes a network service.
-- **Check the defaults.** Fedora leaves ports 1025–65535 open on its default zone, the kind of thing a pentester looks for.
+Connect from another device on the same network:
 
-## Next ideas
+```bash
+nc <laptop-ip> 4444
+```
 
-- [ ] Show the top 3 candidates instead of one
-- [ ] Dictionary-based scoring
-- [ ] A random key for every connection
-- [ ] Vigenère cipher, and a cracker for it
+To stop the server:
 
----
+```text
+Ctrl+C
+```
 
-Built by Arman ([@arm21n](https://github.com/arm21n)), first-year cybersecurity student at AITU, aspiring penetration tester. This project is part of my learning in public.
+## 18. Testing
+
+Encrypt and decrypt a sentence with the same key and confirm the original text comes back.
+
+Run `./crack` on a known ciphertext and confirm that exactly one line is real English.
+
+Run `./autocrack` on a long sentence, then on a short one such as `SOS. HELP.`, and compare the results.
+
+Serve the challenge with `ncat`, connect from a second device, crack the intercepted message, and submit the plaintext to receive the flag.
+
+## 19. Conclusion
+
+caesar-ctf turned a single exam problem into a complete attack chain: building a cipher, breaking it by brute force, breaking it automatically with frequency analysis, and capturing a flag from a challenge served over the network.
+
+The project combined exam material (nested loops, the "best so far" pattern, `char` vs `string`, `cin` vs `getline`) with practical security concepts: weak key spaces, statistical cryptanalysis and its limits, turning console programs into network services, and checking firewall defaults.
+
+Knowing where a tool fails, like `autocrack` on short messages, turned out to be as important as making it work.
+
+The working toolkit provides a foundation for stronger classical ciphers such as Vigenère and for more advanced CTF challenge development.
